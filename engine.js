@@ -14,9 +14,21 @@ const PRESETS = [
     { reps: 6, work: 30, rest: 35, macro: 0 }] },
 ];
 
+PRESETS.push({ id: 'p-yoyo', name: 'Yo-yo test', gps: false, note: 'Recuperación intermitente, nivel 1. Ida y vuelta de 20 m al ritmo de los pitidos, 10 segundos de trote y cada vez más rápido. Al segundo aviso termina.', blocks: [
+  { reps: 1, yoyo: 1, work: 1, rest: 0, macro: 0 }] });
+// Yo-Yo IR1: [nivel, idas y vueltas de 40 m]. Velocidad en km/h = 7,5 + nivel / 2. Total: 91 y 3640 m.
+const YOYO = [[5, 1], [9, 1], [11, 2], [12, 3], [13, 4], ...[14, 15, 16, 17, 18, 19, 20, 21, 22, 23].map(l => [l, 8])];
+const yoyoList = YOYO.flatMap(([lv, n]) => Array.from({ length: n }, (_, k) => ({ lv, k: k + 1, of: n, v: 7.5 + lv / 2 })));
+const yoyoAt = m => { const s = yoyoList[Math.min(yoyoList.length, Math.floor(m / 40)) - 1]; return s ? s.lv + '.' + s.k : '' };
+const yoyoVo2 = m => m * .0084 + 36.4; // Bangsbo 2008
+
 // Aplana el entrenamiento: preparación, pasada, pausa, pasada...
 function plan(w, prep = 10) {
   const steps = [{ t: 'rest', dur: prep, prep: true }];
+  if (w.blocks[0].yoyo) {
+    yoyoList.forEach((s, i) => { if (i) steps.push({ t: 'rest', dur: 10, yy: true }); steps.push({ t: 'run', yy: true, i, ...s, dur: 40 / (s.v / 3.6) }) });
+    return steps;
+  }
   w.blocks.forEach((b, bi) => {
     for (let r = 0; r < b.reps; r++) {
       steps.push({ t: 'run', b: bi, r, reps: b.reps, dist: b.dist, target: b.target, laps: b.laps || 1, work: b.work });
@@ -70,7 +82,7 @@ class GpsMeter {
 
 // Solo se comparan sesiones completas de la misma estructura.
 // Una serie con `work` dura un tiempo fijo y se anotan metros (r.m). Las demás tienen distancia fija y se toma el tiempo (r.ms).
-const sig = blocks => blocks.map(b => b.reps + 'x' + (b.work ? 't' + b.work : b.dist) + (b.cycle ? 'c' + b.cycle : '')).join('+');
+const sig = blocks => blocks.map(b => b.reps + 'x' + (b.yoyo ? 'yoyo' : b.work ? 't' + b.work : b.dist) + (b.cycle ? 'c' + b.cycle : '')).join('+');
 const byM = s => !!s.blocks[0].work;
 const val = r => r.m || r.ms || 0;
 const repAt = (s, b, i) => s.reps.find(x => x.b === b && x.r === i) ?? s.reps.filter(x => x.b === b && x.r == null)[i];
@@ -92,4 +104,4 @@ function refs(s, all) {
   return { prev: past.at(-1), first: past[0], month: near, best: past.reduce((a, b) => better(metric(b), metric(a), byM(s)) > 0 ? b : a) };
 }
 
-if (typeof module !== 'undefined') module.exports = { PRESETS, plan, GpsMeter, meters, sig, complete, metric, better, refs, val, byM, repAt, restLeft };
+if (typeof module !== 'undefined') module.exports = { PRESETS, plan, GpsMeter, meters, sig, complete, metric, better, refs, val, byM, repAt, restLeft, yoyoList, yoyoAt, yoyoVo2 };

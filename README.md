@@ -1,4 +1,4 @@
-# PC Fútbol
+# Chicharra
 Cronómetro de entrenamientos de carrera por series, con GPS y registro de progreso. Es una web app sin dependencias ni compilación.
 
 - `engine.js`: entrenamientos, medición por GPS y comparaciones (`node test.js`)

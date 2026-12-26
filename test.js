@@ -28,4 +28,6 @@ a.equal(E.restLeft(90, 58000), 32); a.equal(E.restLeft(90, 95000), 0);
 a.equal(E.better(630, 600, true), 5);
 const g = { blocks: [{ reps: 3, work: 30 }], reps: [{ b: 0, r: 0, m: 120 }, { b: 0, r: 2, m: 110 }] };
 a.equal(E.repAt(g, 0, 1), undefined); a.equal(E.repAt(g, 0, 2).m, 110); a(!E.complete(g)); a.equal(E.metric(g), 230);
+a.equal(E.yoyoList.length, 91); a.equal(E.yoyoAt(40), '5.1'); a.equal(E.yoyoAt(280), '12.3'); a.equal(E.yoyoAt(440), '13.4'); a.equal(E.yoyoAt(760), '14.8'); a.equal(E.yoyoAt(3640), '23.8');
+a.equal(E.yoyoList[0].v, 10); a.equal(E.yoyoList[90].v, 19); a.equal(E.plan(E.PRESETS.at(-1)).length, 182);
 console.log('ok');

@@ -18,7 +18,7 @@ const parse = v => { v = v.trim().replace(',', '.'); if (!v) return 0; const p =
 const day = t => new Date(t).toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric' });
 const inputDate = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') };
 const word = (p, m) => Math.abs(p) < 1 ? 'parejo' : p > 0 ? 'mejor' : m ? 'más bajo' : 'más lento';
-const label = b => b.work ? b.work + ' s' : b.dist + ' m';
+const label = b => b.yoyo ? 'Yo-yo' : b.work ? b.work + ' s' : b.dist + ' m';
 const show = (s, v) => byM(s) ? Math.round(v) + ' m' : clock(v);
 const pct = p => (Math.abs(p) < 1 ? '' : p > 0 ? '+' : '−') + dec(Math.abs(p)) + '%';
 
@@ -80,6 +80,17 @@ function stopRep(by) {
   setTimeout(() => { if (act && step().t === 'rest') say((step().macro ? 'Macro pausa. ' : '') + (s.work ? 'Anotá los metros' : spoken(r.ms))) }, 900);
 }
 const spoken = ms => { const s = Math.round(ms / 1000), m = Math.floor(s / 60); return (m ? m + (m > 1 ? ' minutos ' : ' minuto ') : '') + (s % 60 ? s % 60 + ' segundos' : '') };
+// Yo-yo: cuentan los metros hasta la última ida y vuelta antes de la que lo termina.
+function miss() {
+  const s = step(), i = s.t === 'run' ? s.i : act.steps[act.i - 1]?.i; if (i == null || act.miss === i) return;
+  if (act.miss != null) return yoyoEnd(i);
+  act.miss = i; tone(200, .4, 0, 'sawtooth'); say('Primer aviso'); keep('act', act); drawRun();
+}
+function yoyoEnd(done) { act.reps = done > 0 ? [{ b: 0, r: 0, m: done * 40, by: 'mano' }] : []; horn(); finish() }
+function quit() {
+  const s = step(); if (!act.w.blocks[0].yoyo) return finish();
+  yoyoEnd(s.t === 'run' ? s.i : act.i ? act.steps[act.i - 1].i + 1 : 0);
+}
 function finish() {
   const a = act; act = null; gpsOff(); sleep(); keep('act', null);
   if (!a.reps.length) { over.hidden = true; return draw() }
@@ -94,9 +105,16 @@ function tick() {
   if (s.t === 'rest') {
     const left = s.dur * 1000 + (act.extra || 0) - el;
     if (left <= 0) { act.extra = 0; return enter(act.i + 1, left > -1000 ? now + left : now) }
-    const sec = Math.ceil(left / 1000);
-    if (sec <= 3) once('c' + sec, () => tone(880, .14));
+    const sec = Math.ceil(left / 1000), n = act.steps[act.i + 1];
+    if (s.yy) { if (n.k === 1) once('lv', () => say('Nivel ' + n.lv + ', más rápido')) }
+    else if (sec <= 3) once('c' + sec, () => tone(880, .14));
     if (sec === 10 && s.dur > 15) once('ten', () => say('Diez segundos'));
+  } else if (s.yy) {
+    if (el >= s.dur * 500) once('turn', () => { tone(990, .3); buzz(150) });
+    if (el >= s.dur * 1000) {
+      if (act.i + 1 >= act.steps.length) return yoyoEnd(yoyoList.length);
+      const end = act.t0 + s.dur * 1000, late = now - end > 1000; enter(act.i + 1, late ? now : end); tone(990, .16); tone(990, .16, .24); return;
+    }
   } else if (s.work) {
     const left = s.work * 1000 - el; if (left <= 0) return stopRep('tiempo');
     const sec = Math.ceil(left / 1000); if (sec <= 3) once('c' + sec, () => tone(880, .14));
@@ -118,15 +136,15 @@ setInterval(tick, 100);
 
 const TRACK = 'M110 14H250A86 86 0 0 1 250 186H110A86 86 0 0 1 110 14Z';
 function drawRun() {
-  const s = step(), run = s.t === 'run', next = run ? s : act.steps[act.i + 1], last = act.reps.at(-1), noRep = act.i < 2;
+  const s = step(), run = s.t === 'run', next = run ? s : act.steps[act.i + 1], last = act.reps.at(-1), noRep = act.i < 2, yy = !!act.w.blocks[0].yoyo;
   const total = act.w.blocks.flatMap((b, bi) => Array.from({ length: b.reps }, (_, r) => bi && !r));
   over.hidden = false;
   over.innerHTML = `<div id="run" class="${run ? '' : 'rest'}">
   <div class="hd"><small>${esc(act.w.name)}${act.w.gps ? ' · <span id="gps"></span>' : ''}</small><button data-a="quit" data-sure="¿Terminar?">Terminar</button></div>
-  <div class="dots" aria-hidden="true">${total.map((g, i) => `<i class="${g ? 'gapb ' : ''}${i < act.reps.length ? 'ok' : i === act.reps.length && run ? 'now' : ''}"></i>`).join('')}</div>
-  <div class="what">${run ? label(s) + (s.reps > 1 ? ', pasada ' + (s.r + 1) + ' de ' + s.reps : '') : s.prep ? 'Preparate' : s.macro ? 'Macro pausa' : 'Pausa'}</div>
+  <div class="dots" aria-hidden="true">${yy ? Array.from({ length: next.of }, (_, i) => `<i class="${i < next.k - 1 ? 'ok' : i === next.k - 1 && run ? 'now' : ''}"></i>`).join('') : total.map((g, i) => `<i class="${g ? 'gapb ' : ''}${i < act.reps.length ? 'ok' : i === act.reps.length && run ? 'now' : ''}"></i>`).join('')}</div>
+  <div class="what">${run && yy ? `Nivel ${s.lv}, ${s.k} de ${s.of}` : s.yy ? 'Trote de 10 m' : run ? label(s) + (s.reps > 1 ? ', pasada ' + (s.r + 1) + ' de ' + s.reps : '') : s.prep ? 'Preparate' : s.macro ? 'Macro pausa' : 'Pausa'}</div>
   <div class="track"><svg viewBox="0 0 360 200" aria-hidden="true"><path d="${TRACK}" fill="none" stroke="#ffffff38" stroke-width="16"/><path id="bar" d="${TRACK}" pathLength="100" fill="none" stroke="#fff" stroke-width="16" stroke-dasharray="0 200"/></svg><div><b id="time"></b><span id="sub"></span></div></div>
-  ${run && s.work ? '<div class="what" style="min-height:120px">Corré hasta la chicharra</div>' : run ? (s.laps > 1 && act.laps.length < s.laps - 1 ? `<button class="big" data-a="lap">Vuelta ${act.laps.length + 1} de ${s.laps}</button><div class="ctl"><button class="wide" data-a="stop" data-sure="¿Frenar ya?">Frenar antes</button></div>` : '<button class="big" data-a="stop">Frenar</button>')
+  ${yy ? `<div class="what" style="font-size:26px">${run ? (s.i * 40) + ' m hechos, ' + dec(s.v) + ' km/h' : 'Sigue: nivel ' + next.lv + ', a ' + dec(next.v) + ' km/h'}${act.miss != null ? '<br>Tenés un aviso' : ''}</div>${s.prep ? '<div class="ctl"><button class="wide" data-a="skip">Largar ya</button></div>' : `<button class="big" data-a="miss">${act.miss == null ? 'No llegué' : 'No llegué, terminar'}</button>${act.miss != null ? '<div class="ctl"><button class="wide" data-a="unmiss">Quitar el aviso</button></div>' : ''}`}` : run && s.work ? '<div class="what" style="min-height:120px">Corré hasta la chicharra</div>' : run ? (s.laps > 1 && act.laps.length < s.laps - 1 ? `<button class="big" data-a="lap">Vuelta ${act.laps.length + 1} de ${s.laps}</button><div class="ctl"><button class="wide" data-a="stop" data-sure="¿Frenar ya?">Frenar antes</button></div>` : '<button class="big" data-a="stop">Frenar</button>')
     : `<div class="what" style="font-size:26px">${last && !s.prep && byM(act.w) ? `<div class="step"><button data-a="m" data-v="-5">−5</button><span>${last.m ? last.m + ' m' : '¿Metros?'}</span><button data-a="m" data-v="5">+5</button></div>` : last && !s.prep ? 'Hiciste ' + clock(last.ms) + (last.ms <= last.target * 1000 ? ', entraste' : ', +' + dec((last.ms - last.target * 1000) / 1000) + ' s') + '<br>' : ''}Sigue: ${label(next)}${next.reps > 1 ? ', ' + (next.r + 1) + ' de ' + next.reps : ''}${next.work ? '' : ' en ' + mmss(next.target)}</div>
     <div class="ctl"><button data-a="pause">${act.paused ? 'Seguir' : 'Pausar'}</button><button data-a="more">+15 s</button><button data-a="skip">Largar ya</button>${noRep || byM(act.w) ? '' : '<button class="wide" data-a="undo">Frené sin querer, sigo corriendo</button>'}</div>`}
   </div>`; paint();
@@ -138,6 +156,8 @@ function paint() {
   if (s.t === 'rest') {
     const all = s.dur * 1000 + (act.extra || 0), left = Math.max(0, all - el);
     $('#time').textContent = mmss(Math.ceil(left / 1000)); p = all ? left / all : 0; sub = act.paused ? 'en pausa' : s.prep ? 'para largar' : 'para la próxima';
+  } else if (s.yy) {
+    const half = s.dur * 500, back = el >= half; $('#time').textContent = dec(Math.max(0, (back ? 2 * half : half) - el) / 1000); p = el / half / 2; sub = back ? 'volvé a la salida' : 'hasta la línea de 20 m';
   } else if (s.work) {
     const left = Math.max(0, s.work * 1000 - el); $('#time').textContent = Math.ceil(left / 1000); p = left / s.work / 1000; sub = 'segundos';
   } else {
@@ -149,7 +169,7 @@ function paint() {
 }
 
 /* ---------- pantallas ---------- */
-const bars = w => { const len = b => b.reps * (b.dist || b.work * 5), max = Math.max(...w.blocks.map(len)); return w.blocks.map(b => `<div class="lane"><span>${b.reps}×${b.work ? label(b) : b.dist}</span><div aria-hidden="true">${Array.from({ length: b.laps || b.reps }, () => `<i style="flex:0 1 ${len(b) / max * 100 / (b.laps || b.reps)}%"></i>`).join('')}</div></div>`).join('') };
+const bars = w => { const len = b => b.reps * (b.dist || b.work * 5), max = Math.max(...w.blocks.map(len)); return w.blocks.map(b => b.yoyo ? `<div class="lane"><span>20 + 20</span><div aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<i style="flex:${16 - i} 1 0"></i>`).join('')}</div></div>` : `<div class="lane"><span>${b.reps}×${b.work ? label(b) : b.dist}</span><div aria-hidden="true">${Array.from({ length: b.laps || b.reps }, () => `<i style="flex:0 1 ${len(b) / max * 100 / (b.laps || b.reps)}%"></i>`).join('')}</div></div>`).join('') };
 function draw() {
   tabs.innerHTML = [['train', 'Entrenar'], ['prog', 'Progreso'], ['cfg', 'Ajustes']].map(([k, n]) => `<button data-a="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}>${n}</button>`).join('');
   app.innerHTML = { train: vTrain, prog: vProg, cfg: vCfg }[tab](); if (tab === 'prog') chart();
@@ -157,8 +177,8 @@ function draw() {
 function vTrain() {
   return `<div class="in top"><h1>¿Qué corremos hoy?</h1><button data-a="new">Crear</button></div>` + works().map(w => {
     const best = sessions.filter(s => s.wid === w.id && complete(s) && sig(s.blocks) === sig(w.blocks)).sort((a, b) => byM(w) ? metric(b) - metric(a) : metric(a) - metric(b))[0];
-    return `<section class="work"><div class="in"><h2>${esc(w.name)}</h2>${bars(w)}${w.note ? `<p>${esc(w.note)}</p>` : ''}${best ? `<p>${byM(w) ? 'Tu mejor total' : 'Tu mejor tiempo corriendo'}: ${show(w, metric(best))}, ${day(best.at)}</p>` : ''}
-    <div class="row"><button class="white" data-a="start" data-v="${esc(w.id)}">Empezar</button><span class="row"><button class="ghost" data-a="manual" data-v="${esc(w.id)}">Cargar tiempos</button><button class="ghost" data-a="edit" data-v="${esc(w.id)}">Editar</button></span></div></div></section>` }).join('');
+    return `<section class="work"><div class="in"><h2>${esc(w.name)}</h2>${bars(w)}${w.note ? `<p>${esc(w.note)}</p>` : ''}${best ? `<p>${byM(w) ? 'Tu mejor total' : 'Tu mejor tiempo corriendo'}: ${show(w, metric(best))}${w.blocks[0].yoyo ? ', nivel ' + yoyoAt(metric(best)) : ''}, ${day(best.at)}</p>` : ''}
+    <div class="row"><button class="white" data-a="start" data-v="${esc(w.id)}">Empezar</button><span class="row"><button class="ghost" data-a="manual" data-v="${esc(w.id)}">${byM(w) ? 'Cargar metros' : 'Cargar tiempos'}</button>${w.blocks[0].yoyo ? '' : `<button class="ghost" data-a="edit" data-v="${esc(w.id)}">Editar</button>`}</span></div></div></section>` }).join('');
 }
 function refsHtml(s) {
   if (!complete(s)) return '<p class="msg">Sesión incompleta: queda guardada, pero no entra en la comparación.</p>';
@@ -179,7 +199,7 @@ function vProg() {
   if (!c) return `<div class="in top"><h1>Progreso</h1></div><div class="in gap"><p>Todavía no hay sesiones. Corré un entrenamiento, o cargá los tiempos de uno que ya hiciste.</p><div><button class="go" data-a="tab" data-v="train">Elegir entrenamiento</button></div></div>`;
   const last = c.ok.at(-1), nm = id => c.g[id].at(-1).name;
   return `<div class="in top"><h1>Progreso</h1></div><div class="in gap"><label>Entrenamiento<select id="selw">${c.ids.map(i => `<option value="${esc(i)}" ${i === selW ? 'selected' : ''}>${esc(nm(i))}</option>`).join('')}</select></label>
-  ${last ? `<h2>Última: ${show(last, metric(last))}</h2><small>${byM(last) ? 'Suma de los metros de todas las pasadas.' : 'Suma del tiempo corriendo, sin pausas.'} Una diferencia menor al 1% cuenta como parejo.</small>${refsHtml(last)}
+  ${last ? `<h2>Última: ${show(last, metric(last))}</h2><small>${last.blocks[0].yoyo ? 'Nivel ' + yoyoAt(metric(last)) + '.' : byM(last) ? 'Suma de los metros de todas las pasadas.' : 'Suma del tiempo corriendo, sin pausas.'} Una diferencia menor al 1% cuenta como parejo.</small>${refsHtml(last)}
   ${last.blocks.length > 1 ? `<div class="seg sp"><button data-a="ser" data-v="" aria-pressed="${selB == null}">Total</button>${last.blocks.map((b, i) => `<button data-a="ser" data-v="${i}" aria-pressed="${selB === i}">${label(b)}</button>`).join('')}</div>` : ''}
   ${c.ok.length > 1 ? `<svg id="chart" role="img" aria-label="Resultados por fecha, detalle en la lista"></svg><small id="tip">${byM(last) ? 'Más arriba es mejor.' : 'Más abajo es más rápido.'} Tocá un punto para ver el dato.</small>` : ''}` : ''}</div>
   <div class="in list sp"><h3 style="margin-bottom:12px">Sesiones</h3>${[...c.list].reverse().map(s => `<button class="item" data-a="open" data-v="${esc(s.id)}"><span>${day(s.at)}${complete(s) ? '' : '<br><small>incompleta, ' + s.reps.filter(r => val(r) > 0).length + ' de ' + s.blocks.reduce((n, b) => n + b.reps, 0) + ' pasadas</small>'}</span><b>${show(s, metric(s))}</b></button>`).join('')}</div>`;
@@ -217,22 +237,22 @@ function openDetail(s, fresh) {
   detail = structuredClone(s); detail.isNew = !sessions.some(x => x.id === s.id); over.hidden = false; over.scrollTop = 0;
   let k = 0;
   over.innerHTML = `<div class="in top"><h1>${fresh ? '¡Terminaste!' : detail.isNew ? (byM(s) ? 'Cargar metros' : 'Cargar tiempos') : esc(s.name)}</h1><button data-a="close">Cerrar</button></div><div class="in gap" style="padding-bottom:40px">
-  ${detail.isNew ? `<p>${esc(s.name)}. ${byM(s) ? 'Escribí los metros de cada pasada.' : 'Escribí los tiempos como 58,4 o 1:02,3.'}</p>` : `<h2>${byM(s) ? (metric(s) ? show(s, metric(s)) + ' en total' : 'Anotá los metros') : clock(metric(s)) + ' corriendo'}</h2>${refsHtml(s)}`}
+  ${detail.isNew ? `<p>${esc(s.name)}. ${s.blocks[0].yoyo ? 'Escribí los metros totales. Cada ida y vuelta son 40.' : byM(s) ? 'Escribí los metros de cada pasada.' : 'Escribí los tiempos como 58,4 o 1:02,3.'}</p>` : `<h2>${byM(s) ? (metric(s) ? show(s, metric(s)) + ' en total' : 'Anotá los metros') : clock(metric(s)) + ' corriendo'}</h2>${s.blocks[0].yoyo ? `<p>Nivel ${yoyoAt(metric(s))}. VO₂ máximo estimado: ${dec(yoyoVo2(metric(s)))} ml/kg/min, orientativo.</p>` : ''}${refsHtml(s)}`}
   <label>Fecha<input type="date" id="ddate" value="${inputDate(s.at)}"></label>
   ${s.blocks.map((b, bi) => { const rs = Array.from({ length: b.reps }, (_, r) => repAt(s, bi, r)), ok = rs.filter(r => r && val(r) > 0), mean = ok.reduce((n, r) => n + val(r), 0) / ok.length;
-    return `<h3>${b.work ? 'Metros en ' + label(b) : label(b) + ', objetivo ' + mmss(b.target)}</h3>${ok.length ? `<small>${b.work ? '' : ok.filter(r => r.ms <= b.target * 1000).length + ' de ' + b.reps + ' en objetivo, '}promedio ${show(s, mean)}</small>` : ''}<div class="reps">${rs.map((r, i) => `<label>Pasada ${i + 1}${r?.by === 'gps' ? ', GPS' : ''}<input id="r${k++}" data-b="${bi}" data-r="${i}" inputmode="${b.work ? 'numeric' : 'text'}" autocomplete="off" value="${!r || !val(r) ? '' : b.work ? r.m : clock(r.ms)}"></label>`).join('')}</div>${ok[0]?.laps ? `<small>Vueltas: ${ok[0].laps.map(clock).join(' · ')}</small>` : ''}` }).join('')}
+    return `<h3>${b.yoyo ? 'Metros totales' : b.work ? 'Metros en ' + label(b) : label(b) + ', objetivo ' + mmss(b.target)}</h3>${ok.length && !b.yoyo ? `<small>${b.work ? '' : ok.filter(r => r.ms <= b.target * 1000).length + ' de ' + b.reps + ' en objetivo, '}promedio ${show(s, mean)}</small>` : ''}<div class="reps">${rs.map((r, i) => `<label>Pasada ${i + 1}${r?.by === 'gps' ? ', GPS' : ''}<input id="r${k++}" data-b="${bi}" data-r="${i}" inputmode="${b.work ? 'numeric' : 'text'}" autocomplete="off" value="${!r || !val(r) ? '' : b.work ? r.m : clock(r.ms)}"></label>`).join('')}</div>${ok[0]?.laps ? `<small>Vueltas: ${ok[0].laps.map(clock).join(' · ')}</small>` : ''}` }).join('')}
   <p id="derr" role="alert"></p><div class="row"><button class="go" data-a="savedet">Guardar</button>${detail.isNew ? '' : '<button data-a="del" data-sure="¿Borrar la sesión?">Borrar</button>'}</div></div>`;
 }
 function saveDetail() {
   const reps = []; let bad = false;
   over.querySelectorAll('[data-b]').forEach(e => {
     const b = +e.dataset.b, r = +e.dataset.r, old = repAt(detail, b, r);
-    if (detail.blocks[b].work) { const m = Math.round(+e.value); if (!(m >= 0 && m < 2000)) { bad = true; e.focus() } else if (m) reps.push({ b, r, m, by: 'mano' }); return }
+    if (detail.blocks[b].work) { const m = Math.round(+e.value); if (!(m >= 0 && (detail.blocks[b].yoyo ? m <= 3640 && m % 40 === 0 : m < 2000))) { bad = true; e.focus() } else if (m) reps.push({ b, r, m, by: 'mano' }); return }
     const ms = parse(e.value);
     if (Number.isNaN(ms)) { bad = true; e.focus() } else if (ms) reps.push(old && clock(old.ms) === clock(ms) ? { ...old, r } : { b, r, dist: detail.blocks[b].dist, target: detail.blocks[b].target, ms, by: 'mano' });
   });
   const d = $('#ddate').value;
-  if (bad || !reps.length || !d) { $('#derr').textContent = bad ? byM(detail) ? 'Los metros van en números enteros.' : 'Hay un tiempo que no se entiende. Usá 58,4 o 1:02,3.' : 'Falta la fecha o al menos una pasada.'; return }
+  if (bad || !reps.length || !d) { $('#derr').textContent = bad ? detail.blocks[0].yoyo ? 'Tiene que ser múltiplo de 40, hasta 3640.' : byM(detail) ? 'Los metros van en números enteros.' : 'Hay un tiempo que no se entiende. Usá 58,4 o 1:02,3.' : 'Falta la fecha o al menos una pasada.'; return }
   let at = detail.at; if (d !== inputDate(at)) { const [y, m, q] = d.split('-').map(Number); at = new Date(y, m - 1, q, 12).getTime() }
   const { isNew, ...s } = detail; put({ ...s, at, reps }); selW = s.wid; selP = null; tab = 'prog'; over.hidden = true; draw();
 }
@@ -311,7 +331,7 @@ const A = {
   stop: () => stopRep('mano'),
   m: v => { const r = act.reps.at(-1); r.m = r.m ? Math.max(5, r.m + +v) : act.reps.at(-2)?.m || 120; keep('act', act); drawRun() },
   lap: () => { const n = Date.now(); if (n - (act.laps.at(-1) || act.t0) < 3000) return; act.laps.push(n); tone(990, .15); buzz(80); keep('act', act); drawRun() },
-  quit: finish,
+  quit, miss, unmiss: () => { delete act.miss; keep('act', act); drawRun() },
   pause: () => { if (act.paused) { act.t0 += Date.now() - act.paused; act.paused = null } else act.paused = Date.now(); keep('act', act); drawRun() },
   more: () => { act.extra = (act.extra || 0) + 15000; for (const k of ['c1', 'c2', 'c3']) delete act.said[k]; paint() },
   skip: () => { act.extra = 0; enter(act.i + 1, Date.now()) },
